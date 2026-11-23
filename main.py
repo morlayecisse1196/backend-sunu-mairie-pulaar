@@ -576,6 +576,11 @@ async def upload_document_dossier(
     # `forcer=true` (nouvel essai assumé par le citoyen) contourne le contrôle.
     verdict = await asyncio.to_thread(qualite_photo.evaluer, contenu)
     if not verdict.acceptable and not forcer:
+        # Tracé : sans cette ligne, un refus répété ne laissait dans le journal
+        # qu'un « 422 » muet, impossible à distinguer d'une requête malformée.
+        # Les mesures disent lequel des seuils a parlé, et de combien.
+        log.info("photo.refusee dossier=%s type=%s code=%s mesures=%s",
+                 dossier_id, type, verdict.code, verdict.mesures)
         relances.planifier(relances.pousser_message(dossier_id, verdict.message_fr))
         raise HTTPException(
             status_code=422,
