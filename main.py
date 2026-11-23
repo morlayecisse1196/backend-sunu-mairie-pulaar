@@ -23,7 +23,7 @@ from search2 import search_demarches as _search_demarches_semantic, format_demar
 from search import search_demarches as _search_demarches_keyword
 from auth import (verify_token, get_user_profile, get_current_consultant, get_current_admin,
                   get_current_profile, prechauffer_jwks)
-from services.prechauffage import prechauffer_services_vocaux
+from services.prechauffage import maintenir_services_vocaux_eveilles, prechauffer_services_vocaux
 from services.regles_statut import RefusStatut, verifier_action_consultant
 from routers import moi as routeur_moi
 from routers import temps_reel as routeur_temps_reel
@@ -117,10 +117,16 @@ async def cycle_de_vie(_app: FastAPI):
     # personne n'attend. Tâche de fond : un Space injoignable ne retarde ni
     # n'empêche le démarrage.
     tache_vocal = asyncio.create_task(prechauffer_services_vocaux())
+    # …et maintenus éveillés ensuite. Le réveil au démarrage ne protégeait que
+    # le premier citoyen : le serveur tourne des jours, les Spaces se
+    # rendorment pendant ce temps, et l'attente retombe alors en plein
+    # dialogue. Journal du 2026-11-23 : quatre tours à 153 s, tous dans la
+    # transcription, pendant que le mobile abandonnait à 20 s.
+    tache_entretien = asyncio.create_task(maintenir_services_vocaux_eveilles())
     try:
         yield
     finally:
-        for tache in (tache_purge, tache_jwks, tache_vocal):
+        for tache in (tache_purge, tache_jwks, tache_vocal, tache_entretien):
             tache.cancel()
             with suppress(asyncio.CancelledError):
                 await tache

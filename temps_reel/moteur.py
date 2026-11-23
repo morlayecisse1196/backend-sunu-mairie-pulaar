@@ -268,6 +268,20 @@ async def _tour_information(etat: dict, message: str, deps: Dependances) -> Opti
     # démarche par défaut préparées à l'ouverture de la session.
     etat["slots"] = demarche.slots_vides(type_demarche, etat["demarche_version"])
     commune_id = await asyncio.to_thread(deps.resoudre_commune, etat.get("commune_profil"))
+    # Un dossier sans commune n'appartient à PERSONNE : la liste du consultant
+    # filtre sur `commune_id`, donc il n'apparaît sur aucun écran, jamais, et
+    # le citoyen attend une réponse qui ne viendra pas. C'est arrivé 14 fois en
+    # production avant que ce journal existe — silencieusement, parce que
+    # `resoudre_commune_id` renvoie None sans rien dire quand le profil du
+    # citoyen n'a pas de commune ou en porte une absente de la table.
+    #
+    # On ne refuse pas la démarche pour autant : le citoyen a déjà parlé, et
+    # perdre son travail serait pire. On le dit fort, et `routers/admin`
+    # expose ces dossiers pour qu'un humain les rattache.
+    if not commune_id:
+        log.error("dossier.sans_commune citoyen=%s profil_commune=%r demarche=%s — "
+                  "aucun consultant ne le verra",
+                  etat.get("citoyen_id"), etat.get("commune_profil"), type_demarche)
     dossier = await asyncio.to_thread(
         deps.creer_dossier, etat["citoyen_id"], type_demarche, etat["slots"], etat.get("cas_legal"), commune_id
     )

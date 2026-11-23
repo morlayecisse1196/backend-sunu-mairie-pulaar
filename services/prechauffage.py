@@ -32,6 +32,7 @@ phrases à traduire ET synthétiser une fois pour toutes), voir
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 
 import httpx
@@ -51,6 +52,20 @@ DELAI_REVEIL_SECONDES = 90.0
 # assez peu pour ne pas consommer de quota pour rien. « jam » = la paix, le
 # premier mot d'une salutation.
 MOT_DE_REVEIL = "jam"
+
+#: Intervalle entre deux pings d'entretien, en secondes.
+#:
+#: Réveiller au démarrage ne suffisait pas : le serveur tourne des jours, et
+#: les Spaces se rendorment pendant qu'il tourne. Relevé dans le journal du
+#: 2026-11-23, sur quarante tours réels, la moitié tenait en 3,5 s — mais
+#: quatre tours ont atteint 153 s et trois autres 42 à 65 s, tous dans
+#: `transcription`. C'est le réveil du Space, payé en pleine conversation par
+#: le citoyen, et le mobile abandonne bien avant.
+#:
+#: Dix minutes : assez court pour qu'un Space réglé sur une veille d'une heure
+#: ne s'endorme jamais, assez long pour que le coût soit nul — c'est un GET sur
+#: une page d'accueil, pas une inférence.
+INTERVALLE_ENTRETIEN_SECONDES = float(os.getenv("PRECHAUFFAGE_INTERVALLE", "600"))
 
 
 async def _reveiller_conteneur(nom: str, url: str | None) -> bool:
@@ -115,3 +130,39 @@ async def prechauffer_services_vocaux() -> None:
         raise
     except Exception as exc:  # noqa: BLE001
         log.warning("prechauffage.echec %s: %s", type(exc).__name__, exc)
+
+
+async def maintenir_services_vocaux_eveilles(
+    intervalle: float = INTERVALLE_ENTRETIEN_SECONDES,
+) -> None:
+    """
+    Garde ASR et TTS éveillés tant que le serveur tourne.
+
+    Le réveil au démarrage ne protégeait que le premier citoyen de la journée.
+    Les suivants retombaient sur un Space rendormi — et cette fois l'attente
+    arrive en PLEIN dialogue, après une question à laquelle le citoyen vient
+    de répondre. C'est là qu'elle est le plus coûteuse : il a parlé, il attend,
+    et rien ne vient.
+
+    On ne réveille ici que les CONTENEURS, par un GET. Pas de synthèse : une
+    inférence toutes les dix minutes consommerait du quota pour rien, alors
+    qu'un conteneur éveillé garde son modèle en mémoire.
+
+    Ne lève jamais. Une panne de réseau ne doit pas tuer la tâche de fond :
+    on journalise et on réessaie au tour suivant.
+    """
+    while True:
+        try:
+            await asyncio.sleep(intervalle)
+        except asyncio.CancelledError:
+            raise
+        try:
+            asr, tts = await asyncio.gather(
+                _reveiller_conteneur("asr", ASR_API_URL),
+                _reveiller_conteneur("tts", TTS_API_URL),
+            )
+            log.debug("prechauffage.entretien asr=%s tts=%s", asr, tts)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — on réessaiera dans dix minutes
+            log.warning("prechauffage.entretien.echec %s: %s", type(exc).__name__, exc)
