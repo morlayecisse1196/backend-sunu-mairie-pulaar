@@ -338,6 +338,26 @@ def fusionner_champs_ocr(champs_existants: list, resultat_ocr: dict) -> list:
     return resultat
 
 
+def _texte_champ(valeur) -> str | None:
+    """
+    Rend un champ de formulaire éditable à la main : toujours du texte, ou
+    None s'il n'y a rien.
+
+    Les slots du dialogue ne sont pas tous des chaînes — `parents_maries` est
+    un booléen. Il était recopié tel quel dans `champs.valeur`, et le panneau
+    formulaire du consultant plantait à l'ouverture du livret de famille. Un
+    booléen devient « oui »/« non », comme dans le récapitulatif oral
+    (`_valeur_lisible`).
+    """
+    if valeur is None:
+        return None
+    if isinstance(valeur, bool):
+        return "oui" if valeur else "non"
+    if isinstance(valeur, str):
+        return valeur
+    return str(valeur)
+
+
 def construire_champs_formulaire(type_document: str, slots: dict) -> list:
     """
     Construit la liste de champs {nom, valeur, source, confiance,
@@ -353,7 +373,10 @@ def construire_champs_formulaire(type_document: str, slots: dict) -> list:
         valeur = slots.get(slot_correspondant) if slot_correspondant else None
         champs.append({
             "nom": nom,
-            "valeur": valeur,
+            # Toujours du texte : le consultant édite ces champs dans une
+            # zone de saisie texte, et un booléen brut (`parents_maries`)
+            # faisait tomber le panneau formulaire côté web.
+            "valeur": _texte_champ(valeur),
             "source": "dialogue" if valeur is not None else "manuel",
             "confiance": None,
             "verifie_par_consultant": False,
